@@ -1,0 +1,116 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>競艇 自動三連単予想</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef4f5;--card:#fff;--ink:#10232e;--line:#c5d6da;--acc:#006d8f}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1b22;--card:#162a34;--ink:#e6f0f2;--line:#2d4652;--acc:#5cc8e6}}
+body{margin:0 auto;max-width:640px;padding:12px;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+h1{font-size:20px}h2{font-size:16px;margin-top:20px}
+select,input,button{font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+table{width:100%;border-collapse:collapse;background:var(--card);font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:6px 3px;text-align:center}
+td input{width:52px;padding:4px}.scroll{overflow-x:auto}
+.b{display:inline-block;width:1.7em;border-radius:4px;border:1px solid #888;font-weight:700}
+.b1{background:#fff;color:#000}.b2{background:#000;color:#fff}.b3{background:#d7263d;color:#fff}.b4{background:#1565c0;color:#fff}.b5{background:#fdd835;color:#000}.b6{background:#1b8a3a;color:#fff}
+.pick{display:flex;gap:10px;align-items:center;background:var(--card);padding:10px;margin:6px 0;border-left:5px solid var(--acc)}
+.pick strong{font-size:22px}.pick span:last-of-type{margin-left:auto}
+</style></head><body>
+<h1>競艇 自動三連単予想</h1>
+<div class="row"><select id="st" aria-label="場"></select><select id="rc" aria-label="レース"></select><button id="go">今すぐ更新</button></div>
+<p id="msg">読み込み中…</p><div id="out"></div>
+<script>
+const API='https://boatraceopenapi.github.io/api/v1/';
+const NAMES=['桐生','戸田','江戸川','平和島','多摩川','浜名湖','蒲郡','常滑','津','三国','びわこ','住之江','尼崎','鳴門','丸亀','児島','宮島','徳山','下関','若松','芦屋','福岡','唐津','大村'];
+const $=id=>document.getElementById(id);
+let data=null,hist={},manual={},odds={};
+const n=(v,d)=>v==null||v===''||isNaN(v)?d:+v;
+const boat=i=>`<span class="b b${i}">${i}</span>`;
+const key=()=>$('st').value+'-'+$('rc').value;
+async function getJSON(u){const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw Error(r.status);return r.json()}
+// 今節成績: 過去の開催日を自動でさかのぼる
+async function loadHist(s,race){
+ const days=n(race.day_number,1)-1,k=s+':'+race.date;
+ if(hist[k])return hist[k];
+ const h={};
+ for(let i=1;i<=Math.min(days,6);i++){
+  const d=new Date(race.date+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-i);
+  const ymd=d.toISOString().slice(0,10).replaceAll('-','');
+  try{const j=await getJSON(API+ymd.slice(0,4)+'/'+ymd+'.json');
+   for(const r of Object.values(j.programs.stadiums[s]?.races||{}))
+    for(const x of Object.values(r.result?.racers||{}))
+     if(x.number&&x.place_number>=1&&x.place_number<=6)(h[x.number]||=[]).push(x.place_number);
+  }catch(e){}
+ }
+ return hist[k]=h;
+}
+function predict(race,h){
+ const pv=race.preview||{},pr=pv.racers||{};
+ const ex=Object.values(pr).map(x=>n(x.exhibition_time,0)).filter(x=>x>0);
+ const exAvg=ex.reduce((a,b)=>a+b,0)/(ex.length||1);
+ const rough=Math.min(1,Math.max(0,(n(pv.wind_speed,0)-3)/5)+Math.max(0,(n(pv.wave_height,0)-3)/10));
+ const base=[.55,.14,.12,.11,.06,.02];
+ base[0]-=.12*rough;[1,2,3].forEach(i=>base[i]+=.04*rough);
+ const boats=Object.values(race.racers).map(r=>{
+  const e=r.entry_number,p=pr[e]||{},m=manual[key()]?.[e]||{},past=h[r.number]||[];
+  const course=n(p.course_number,e),t=n(p.exhibition_time,0);
+  let s=Math.log(base[course-1]||.05)
+   +.22*(n(r.national_win_rate,5)-5)+.08*(n(r.local_win_rate,5)-5)
+   +1.2*(n(r.motor_top_2_percent,33)-33)/100+.5*(n(r.boat_top_2_percent,33)-33)/100
+   +5*(.17-n(r.average_start_timing,.17))-.15*n(r.flying_count,0);
+  if(t>0)s+=4*(exAvg-t);
+  if(p.start_timing!=null)s+=Math.max(-.2,Math.min(.2,.15-p.start_timing));
+  const avg=past.length?past.reduce((a,b)=>a+b,0)/past.length:null;
+  if(avg)s+=.12*(3.5-avg)*Math.min(1,past.length/4);
+  // オリ展(任意): 平均との差はレース内で計算
+  return {e,r,p,m,course,t,avg,s};
+ });
+ for(const [f,w] of [['turn',1.5],['line',1]]){
+  const v=boats.filter(b=>n(b.m[f],0)>0);
+  if(v.length===boats.length){const a=v.reduce((x,b)=>x+ +b.m[f],0)/v.length;boats.forEach(b=>b.s+=w*(a-b.m[f]))}
+ }
+ // 三連単確率 (Plackett-Luce。2着・3着は波乱を考慮して差を圧縮)
+ const w=boats.map(b=>Math.exp(b.s)),w2=w.map(x=>x**.75),w3=w.map(x=>x**.55);
+ const sum=a=>a.reduce((x,y)=>x+y,0),T=sum(w),list=[];
+ boats.forEach((a,i)=>boats.forEach((b,j)=>boats.forEach((c,k)=>{
+  if(i===j||j===k||i===k)return;
+  list.push({c:`${a.e}-${b.e}-${c.e}`,h:a.e,p:w[i]/T*w2[j]/(sum(w2)-w2[i])*w3[k]/(sum(w3)-w3[i]-w3[j])});
+ })));
+ list.sort((a,b)=>b.p-a.p);
+ return {boats,list,win:boats.map((b,i)=>w[i]/T)};
+}
+let seq=0;
+async function render(){
+ const my=++seq,s=$('st').value,race=data?.[s]?.races[$('rc').value];
+ if(!race)return;
+ const h=await loadHist(s,race);if(my!==seq)return;
+ const {boats,list,win}=predict(race,h),pv=race.preview;
+ const got=boats.some(b=>b.t>0);
+ $('msg').textContent=`締切 ${race.closed_at?.slice(11,16)||'-'} / ${got?`展示反映済み 風${pv.wind_speed??'-'}m 波${pv.wave_height??'-'}cm`:'展示タイム未公開（暫定予想）'} / 取得 ${new Date().toLocaleTimeString('ja-JP')}`+(race.result?.racers?' / このレースは終了':'');
+ const top=list.slice(0,3),ana=list.find(x=>x.h!==top[0].h&&!top.includes(x));
+ const picks=[['◎',top[0]],['○',top[1]],['△',top[2]],['穴',ana]];
+ $('out').innerHTML='<h2>三連単</h2>'+picks.map(([m,x])=>{const o=odds[key()+x.c]||'';
+  return `<div class="pick"><b>${m}</b><strong>${x.c}</strong><span>${(x.p*100).toFixed(1)}%</span><input type="number" step="0.1" placeholder="オッズ" data-o="${x.c}" value="${o}" style="width:80px"><span>${o?'期待値 '+(x.p*o).toFixed(2):''}</span></div>`}).join('')
+ +'<h2>各艇</h2><div class="scroll"><table><tr><th>艇</th><th>選手</th><th>1着率</th><th>展示</th><th>ST</th><th>モ2連</th><th>今節</th><th>F</th><th>まわり足</th><th>直線</th></tr>'
+ +boats.map((b,i)=>`<tr><td>${boat(b.e)}</td><td>${b.r.name.replace(/[<>&]/g,'')}</td><td>${(win[i]*100).toFixed(0)}%</td><td>${b.t||'-'}</td><td>${b.r.average_start_timing??'-'}</td><td>${b.r.motor_top_2_percent??'-'}</td><td>${b.avg?b.avg.toFixed(1):'-'}</td><td>${b.r.flying_count??0}</td>${['turn','line'].map(f=>`<td><input type="number" step="0.01" data-e="${b.e}" data-f="${f}" value="${b.m[f]||''}" aria-label="${b.e}号艇 ${f==='turn'?'まわり足':'直線'}"></td>`).join('')}</tr>`).join('')+'</table></div>';
+}
+$('out').addEventListener('change',ev=>{const t=ev.target;
+ if(t.dataset.o)odds[key()+t.dataset.o]=t.value;
+ else((manual[key()]||={})[t.dataset.e]||={})[t.dataset.f]=t.value;
+ render();
+});
+function races(){const now=new Date(),r=data[$('st').value].races,keep=$('rc').value;
+ $('rc').innerHTML=Object.keys(r).map(k=>`<option value="${k}">${k}R</option>`).join('');
+ const next=Object.keys(r).find(k=>new Date(r[k].closed_at?.replace(' ','T')+'+09:00')>now);
+ $('rc').value=r[keep]?keep:next||'1';
+}
+async function load(){
+ try{
+  data=(await getJSON(API+'today.json')).programs.stadiums;
+  const keep=$('st').value;
+  $('st').innerHTML=Object.keys(data).map(k=>`<option value="${k}">${NAMES[k-1]||k}</option>`).join('');
+  if(data[keep])$('st').value=keep;
+  races();render();
+ }catch(e){$('msg').textContent='データを取得できません。通信を確認して「今すぐ更新」を押してください（'+e.message+'）'}
+}
+$('st').onchange=()=>{$('rc').value='';races();render()};$('rc').onchange=render;$('go').onclick=load;
+load();setInterval(()=>{if(!document.activeElement.matches('input'))load()},60000);
+</script></body></html>
