@@ -18,12 +18,12 @@ td input{width:52px;padding:4px}.scroll{overflow-x:auto}
 </style></head><body>
 <h1>競艇 自動三連単予想</h1>
 <div class="row"><select id="st" aria-label="場"></select><select id="rc" aria-label="レース"></select><button id="go">今すぐ更新</button></div>
-<p id="msg">読み込み中…</p><div id="ori"></div><div id="out"></div>
+<p id="day"></p><p id="msg">読み込み中…</p><div id="ori"></div><div id="out"></div>
 <script>
 const API='https://boatraceopenapi.github.io/api/v1/';
 const NAMES=['桐生','戸田','江戸川','平和島','多摩川','浜名湖','蒲郡','常滑','津','三国','びわこ','住之江','尼崎','鳴門','丸亀','児島','宮島','徳山','下関','若松','芦屋','福岡','唐津','大村'];
 const $=id=>document.getElementById(id);
-let data=null,hist={},manual={},odds={};
+let shown='',data=null,hist={},manual={},odds={};
 const n=(v,d)=>v==null||v===''||isNaN(v)?d:+v;
 const boat=i=>`<span class="b b${i}">${i}</span>`;
 const key=()=>$('st').value+'-'+$('rc').value;
@@ -129,7 +129,12 @@ function races(){const now=new Date(),r=data[$('st').value].races,keep=$('rc').v
 }
 async function load(){
  try{
-  data=(await getJSON(API+'today.json')).programs.stadiums;
+  const ymd=new Date(Date.now()+9*36e5).toISOString().slice(0,10).replaceAll('-','');
+  let j;try{j=await getJSON(API+ymd.slice(0,4)+'/'+ymd+'.json?t='+Date.now())}catch(e){j=await getJSON(API+'today.json?t='+Date.now())}
+  data=j.programs.stadiums;
+  const d=Object.values(Object.values(data)[0].races)[0].date;
+  if(d!==shown){shown=d;$('rc').value='';for(const k in odds)delete odds[k]}
+  $('day').textContent=d+' のレース'+(d.replaceAll('-','')===ymd?'':'（今日の分はまだ公開されていません）');
   const keep=$('st').value;
   $('st').innerHTML=Object.keys(data).map(k=>`<option value="${k}">${NAMES[k-1]||k}</option>`).join('');
   if(data[keep])$('st').value=keep;
@@ -137,5 +142,6 @@ async function load(){
  }catch(e){$('msg').textContent='データを取得できません。通信を確認して「今すぐ更新」を押してください（'+e.message+'）'}
 }
 $('st').onchange=()=>{$('rc').value='';races();render()};$('rc').onchange=render;$('go').onclick=load;
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
 load();setInterval(()=>{if(!document.activeElement.matches('input'))load()},60000);
 </script></body></html>
