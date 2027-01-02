@@ -16,7 +16,7 @@ td input{width:52px;padding:4px}.scroll{overflow-x:auto}
 .ori{display:grid;grid-template-columns:2em 1fr 1fr;gap:6px;align-items:center;text-align:center;margin-bottom:8px}
 .ori input{min-width:0;font-size:20px;text-align:center}
 </style></head><body>
-<h1>競艇 自動三連単予想 <small>版7</small></h1>
+<h1>競艇 自動三連単予想 <small>版8</small></h1>
 <div class="row"><select id="st" aria-label="場"></select><select id="rc" aria-label="レース"></select><button id="go">今すぐ更新</button></div>
 <p id="day"></p><p id="msg">読み込み中…</p><div id="ori"></div><div id="out"></div>
 <script>
@@ -73,7 +73,7 @@ function predict(race,h){
   // オリ展(任意): 平均との差はレース内で計算
   return {e,r,p,m,course,t,avg,past,s};
  });
- for(const [f,w] of [['turn',1.5],['line',1]]){
+ for(const [f,w] of [['turn',1.5],['line',manual[key()]?.ante?.3:1]]){
   const v=boats.filter(b=>n(b.m[f],0)>0);
   if(v.length===boats.length){const a=v.reduce((x,b)=>x+ +b.m[f],0)/v.length;boats.forEach(b=>b.s+=w*(a-b.m[f]))}
  }
@@ -119,22 +119,23 @@ function oriPanel(race){
  if(box.dataset.k===sk)return;
  box.dataset.k=sk;
  try{manual[k]=JSON.parse(localStorage.getItem(sk))||{}}catch(e){manual[k]={}}
- box.innerHTML='<h2>オリ展入力</h2><p>例: 537 → 5.37</p><div class="ori"><span></span><b>まわり足</b><b>直線</b>'
+ box.innerHTML='<p><label><input type="checkbox" id="ante"'+(manual[k].ante?' checked':'')+'> 安定板あり</label></p><h2>オリ展入力</h2><p>例: 537 → 5.37</p><div class="ori"><span></span><b>まわり足</b><b>直線</b>'
  +[1,2,3,4,5,6].map(e=>boat(e)+['turn','line'].map(f=>`<input type="text" inputmode="decimal" autocomplete="off" data-e="${e}" data-f="${f}" value="${manual[k][e]?.[f]||''}" aria-label="${e}号艇 ${f==='turn'?'まわり足':'直線'}">`).join('')).join('')
  +'</div><button id="clr">入力を消す</button>';
 }
 function saveOri(){try{localStorage.setItem($('ori').dataset.k,JSON.stringify(manual[key()]))}catch(e){}}
 $('ori').addEventListener('input',ev=>{
- const t=ev.target;let v=t.value.replace(/[^0-9]/g,'').slice(0,4);
+ const t=ev.target;if(!t.dataset.f)return;let v=t.value.replace(/[^0-9]/g,'').slice(0,4);
  const len=v[0]==='1'?4:3,done=v.length>=len;
  if(v.length>=len)v=v.slice(0,len-2)+'.'+v.slice(len-2,len);
  t.value=v;
  ((manual[key()]||={})[t.dataset.e]||={})[t.dataset.f]=done?v:'';
  saveOri();
- if(done){const all=[...$('ori').querySelectorAll('input')],next=all[all.indexOf(t)+1];next?next.focus():t.blur();render()}
+ if(done){const all=[...$('ori').querySelectorAll('input[data-f]')],next=all[all.indexOf(t)+1];next?next.focus():t.blur();render()}
 });
 $('ori').addEventListener('focusin',ev=>ev.target.select?.());
-$('ori').addEventListener('click',ev=>{if(ev.target.id!=='clr')return;manual[key()]={};saveOri();$('ori').querySelectorAll('input').forEach(i=>i.value='');render()});
+$('ori').addEventListener('click',ev=>{if(ev.target.id!=='clr')return;manual[key()]={ante:manual[key()]?.ante};saveOri();$('ori').querySelectorAll('input[data-f]').forEach(i=>i.value='');render()});
+$('ori').addEventListener('change',ev=>{const t=ev.target;if(t.id!=='ante')return;(manual[key()]||={}).ante=t.checked;saveOri();t.blur();render()});
 function races(){const now=new Date(),r=data[$('st').value].races,keep=$('rc').value;
  $('rc').innerHTML=Object.keys(r).map(k=>`<option value="${k}">${k}R</option>`).join('');
  const next=Object.keys(r).find(k=>new Date(r[k].closed_at?.replace(' ','T')+'+09:00')>now);
