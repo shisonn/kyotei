@@ -16,7 +16,7 @@ td input{width:52px;padding:4px}.scroll{overflow-x:auto}
 .ori{display:grid;grid-template-columns:2em 1fr 1fr;gap:6px;align-items:center;text-align:center;margin-bottom:8px}
 .ori input{min-width:0;font-size:20px;text-align:center}
 </style></head><body>
-<h1>競艇 自動三連単予想</h1>
+<h1>競艇 自動三連単予想 <small>版5</small></h1>
 <div class="row"><select id="st" aria-label="場"></select><select id="rc" aria-label="レース"></select><button id="go">今すぐ更新</button></div>
 <p id="day"></p><p id="msg">読み込み中…</p><div id="ori"></div><div id="out"></div>
 <script>
@@ -31,18 +31,25 @@ const key=()=>$('st').value+'-'+$('rc').value;
 async function getJSON(u){const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw Error(r.status);return r.json()}
 // 今節成績: 過去の開催日を自動でさかのぼる
 async function loadHist(s,race){
- const days=n(race.day_number,1)-1,k=s+':'+race.date;
+ // 開催日番号に頼らず、同じ大会名の日を前日からさかのぼる
+ const k=s+':'+race.date;
  if(hist[k])return hist[k];
- const h={};
- for(let i=Math.min(days,6);i>=1;i--){
+ const h={};let failed=false;
+ for(let i=1;i<=7;i++){
   const d=new Date(race.date+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-i);
   const ymd=d.toISOString().slice(0,10).replaceAll('-','');
-  try{const j=await getJSON(API+ymd.slice(0,4)+'/'+ymd+'.json');
-   for(const r of Object.values(j.programs.stadiums[s]?.races||{}))
-    for(const x of Object.values(r.result?.racers||{}))
-     if(x.number&&x.place_number>=1&&x.place_number<=6)(h[x.number]||=[]).push(x.place_number);
-  }catch(e){}
+  let races;
+  try{races=Object.values((await getJSON(API+ymd.slice(0,4)+'/'+ymd+'.json')).programs.stadiums[s]?.races||{})}
+  catch(e){failed=true;continue}
+  if(!races.length)continue; // 中止順延の日は飛ばす
+  if(races[0].title!==race.title)break;
+  const day={};
+  for(const r of races)
+   for(const x of Object.values(r.result?.racers||{}))
+    if(x.number&&x.place_number>=1&&x.place_number<=6)(day[x.number]||=[]).push(x.place_number);
+  for(const no in day)h[no]=[...day[no],...(h[no]||[])];
  }
+ if(failed)return h; // 失敗した時は次回もう一度取る
  return hist[k]=h;
 }
 function predict(race,h){
